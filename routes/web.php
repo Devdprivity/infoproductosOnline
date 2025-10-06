@@ -61,7 +61,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::get('/', [FacebookAdsController::class, 'index'])->name('index');
             Route::get('/stats', [FacebookAdsController::class, 'stats'])->name('stats');
             Route::get('/{id}', [FacebookAdsController::class, 'show'])->name('show');
-            Route::get('/{id}/status', [FacebookAdsController::class, 'checkStatus'])->name('check-status');
             Route::get('/{searchId}/ad/{adId}', [FacebookAdsController::class, 'showAd'])->name('show-ad');
         });
 

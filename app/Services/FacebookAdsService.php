@@ -25,7 +25,7 @@ class FacebookAdsService
     ) {}
 
     /**
-     * Crear registro de búsqueda (para Jobs)
+     * Crear registro de búsqueda
      */
     public function createSearchRecord(array $params, ?int $userId = null): AdSearch
     {
@@ -38,21 +38,87 @@ class FacebookAdsService
             'min_ads' => $params['minAds'] ?? 10,
             'min_days_running' => $params['minDaysRunning'] ?? 30,
             'min_ads_for_long_running' => $params['minAdsForLongRunning'] ?? 5,
-            'status' => 'pending',
+            'status' => 'processing',
         ]);
     }
 
     /**
-     * Guardar datos de anuncios (para Jobs)
+     * Buscar primeros resultados rápidamente (máximo 60 segundos)
+     */
+    public function searchFirstResults(array $params, int $adSearchId): array
+    {
+        Log::info("🚀 Buscando primeros resultados para búsqueda: {$adSearchId}");
+        
+        try {
+            // Usar ApifyService con timeout reducido
+            $apifyService = new ApifyService();
+            $results = $apifyService->getFirstResults($params);
+            
+            if (count($results) > 0) {
+                // Guardar primeros resultados
+                $this->saveAdsData($results, $adSearchId);
+                
+                // Actualizar estado
+                $adSearch = AdSearch::find($adSearchId);
+                $adSearch->update([
+                    'status' => 'completed',
+                    'results_count' => count($results),
+                    'completed_at' => now()
+                ]);
+                
+                Log::info("✅ Primeros resultados guardados: " . count($results) . " anuncios");
+            }
+            
+            return $results;
+            
+        } catch (\Exception $e) {
+            Log::error("❌ Error buscando primeros resultados: {$e->getMessage()}");
+            return [];
+        }
+    }
+
+    /**
+     * Procesar búsqueda completa (fallback)
+     */
+    public function processSearchDirectly(array $params, int $adSearchId): void
+    {
+        Log::info("🔄 Procesando búsqueda completa: {$adSearchId}");
+        
+        try {
+            $apifyService = new ApifyService();
+            $results = $apifyService->getAdsData($params);
+            
+            // Guardar todos los resultados
+            $this->saveAdsData($results, $adSearchId);
+            
+            // Actualizar estado
+            $adSearch = AdSearch::find($adSearchId);
+            $adSearch->update([
+                'status' => 'completed',
+                'results_count' => count($results),
+                'completed_at' => now()
+            ]);
+            
+            Log::info("✅ Búsqueda completa: " . count($results) . " anuncios");
+            
+        } catch (\Exception $e) {
+            Log::error("❌ Error en búsqueda completa: {$e->getMessage()}");
+            
+            $adSearch = AdSearch::find($adSearchId);
+            $adSearch->update([
+                'status' => 'failed',
+                'error_message' => $e->getMessage()
+            ]);
+            
+            throw $e;
+        }
+    }
+
+    /**
+     * Guardar datos de anuncios
      */
     public function saveAdsData(array $adsData, int $adSearchId): void
     {
-        $adSearch = AdSearch::find($adSearchId);
-        if (!$adSearch) {
-            throw new \Exception('Búsqueda no encontrada');
-        }
-
-        // Guardar anuncios
         foreach ($adsData as $adData) {
             FacebookAd::create([
                 'ad_search_id' => $adSearchId,

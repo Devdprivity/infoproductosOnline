@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\ProcessFacebookAdsJob;
 use App\Services\FacebookAdsService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -29,10 +28,14 @@ class FacebookAdsController extends Controller
     }
 
     /**
-     * Ejecutar búsqueda de anuncios (versión optimizada con Jobs)
+     * Ejecutar búsqueda de anuncios
      */
     public function search(Request $request)
     {
+        // Reducir tiempo de ejecución para Laravel Cloud
+        set_time_limit(60); // 60 segundos máximo
+        ini_set('max_execution_time', '60');
+
         $validated = $request->validate([
             'keywords' => 'required|array|min:1',
             'keywords.*' => 'required|string|max:255',
@@ -44,49 +47,33 @@ class FacebookAdsController extends Controller
             'minAds' => 'nullable|integer|min:1',
             'minDaysRunning' => 'nullable|integer|min:1',
             'minAdsForLongRunning' => 'nullable|integer|min:1',
-            'dataSource' => 'required|in:apify',
+            'dataSource' => 'required|in:apify,simulated',
         ]);
 
         try {
             // Crear registro de búsqueda inmediatamente
-            $adSearch = $this->facebookAdsService->createSearchRecord(
-                $validated,
-                auth()->id()
-            );
-
-            // Solo usar Apify con Jobs para procesamiento asíncrono
-            ProcessFacebookAdsJob::dispatch($validated, $adSearch->id);
+            $adSearch = $this->facebookAdsService->createSearchRecord($validated, auth()->id());
             
-            return redirect()->route('facebook-ads.show', $adSearch->id)
-                ->with('info', 'Búsqueda iniciada. Los resultados aparecerán en unos minutos.');
+            // Buscar primer resultado rápidamente
+            $firstResults = $this->facebookAdsService->searchFirstResults($validated, $adSearch->id);
+            
+            if (count($firstResults) > 0) {
+                // Si encontramos resultados, mostrar inmediatamente
+                return redirect()->route('facebook-ads.show', $adSearch->id)
+                    ->with('success', 'Búsqueda completada. Encontrando más resultados...');
+            } else {
+                // Si no encontramos nada, procesar normalmente
+                $this->facebookAdsService->processSearchDirectly($validated, $adSearch->id);
+                
+                return redirect()->route('facebook-ads.show', $adSearch->id)
+                    ->with('success', 'Búsqueda completada exitosamente');
+            }
 
         } catch (\Exception $e) {
             return back()->withErrors([
                 'search' => 'Error al realizar la búsqueda: ' . $e->getMessage()
             ]);
         }
-    }
-
-    /**
-     * Verificar estado de una búsqueda (para polling AJAX)
-     */
-    public function checkStatus(int $id)
-    {
-        $search = $this->facebookAdsService->getSearchDetails(
-            $id,
-            auth()->id()
-        );
-
-        if (!$search) {
-            return response()->json(['error' => 'Búsqueda no encontrada'], 404);
-        }
-
-        return response()->json([
-            'status' => $search->status,
-            'results_count' => $search->results_count,
-            'completed_at' => $search->completed_at,
-            'error_message' => $search->error_message,
-        ]);
     }
 
     /**
