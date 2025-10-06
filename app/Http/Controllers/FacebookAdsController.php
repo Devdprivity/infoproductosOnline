@@ -37,12 +37,10 @@ class FacebookAdsController extends Controller
         ini_set('max_execution_time', '60');
 
         $validated = $request->validate([
-            'keywords' => 'required|array|min:1',
-            'keywords.*' => 'required|string|max:255',
+            'selectedKeywords' => 'required|array|min:1',
+            'selectedKeywords.*' => 'required|string|max:255',
             'countries' => 'required|array|min:1',
             'countries.*' => 'required|string|size:2',
-            'selectedKeywords' => 'nullable|array',
-            'selectedKeywords.*' => 'string',
             'daysBack' => 'nullable|integer|min:1|max:365',
             'minAds' => 'nullable|integer|min:1',
             'minDaysRunning' => 'nullable|integer|min:1',

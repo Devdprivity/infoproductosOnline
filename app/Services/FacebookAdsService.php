@@ -31,9 +31,9 @@ class FacebookAdsService
     {
         return AdSearch::create([
             'user_id' => $userId,
-            'keywords' => $params['keywords'],
+            'keywords' => $params['selectedKeywords'], // Usar selectedKeywords como keywords principales
             'countries' => $params['countries'],
-            'selected_keywords' => $params['selectedKeywords'] ?? null,
+            'selected_keywords' => $params['selectedKeywords'],
             'days_back' => $params['daysBack'] ?? 30,
             'min_ads' => $params['minAds'] ?? 10,
             'min_days_running' => $params['minDaysRunning'] ?? 30,
@@ -172,9 +172,9 @@ class FacebookAdsService
         // Crear registro de búsqueda
         $adSearch = AdSearch::create([
             'user_id' => $userId,
-            'keywords' => $params['keywords'],
+            'keywords' => $params['selectedKeywords'], // Usar selectedKeywords como keywords principales
             'countries' => $params['countries'],
-            'selected_keywords' => $params['selectedKeywords'] ?? null,
+            'selected_keywords' => $params['selectedKeywords'],
             'days_back' => $params['daysBack'] ?? 30,
             'min_ads' => $params['minAds'] ?? 10,
             'min_days_running' => $params['minDaysRunning'] ?? 30,

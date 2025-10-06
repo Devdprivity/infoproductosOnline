@@ -103,10 +103,8 @@ class ApifyService
 
         $allResults = [];
 
-        // Usar selectedKeywords si existe, si no, usar keywords
-        $keywordsToSearch = !empty($params['selectedKeywords'])
-            ? $params['selectedKeywords']
-            : $params['keywords'];
+        // Usar solo selectedKeywords (palabras definidas)
+        $keywordsToSearch = $params['selectedKeywords'];
 
         // Solo 1 keyword para ser súper rápido
         $limitedKeywords = array_slice($keywordsToSearch, 0, 1);
@@ -294,10 +292,8 @@ class ApifyService
 
         $allResults = [];
 
-        // Usar selectedKeywords si existe, si no, usar keywords
-        $keywordsToSearch = !empty($params['selectedKeywords'])
-            ? $params['selectedKeywords']
-            : $params['keywords'];
+        // Usar solo selectedKeywords (palabras definidas)
+        $keywordsToSearch = $params['selectedKeywords'];
 
         $limitedKeywords = array_slice($keywordsToSearch, 0, 3);
 

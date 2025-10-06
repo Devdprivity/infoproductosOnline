@@ -39,18 +39,16 @@ export default function FacebookAdsIndex({ searches }: Props) {
     const [searchProgress, setSearchProgress] = useState(0);
     const [searchMessage, setSearchMessage] = useState('');
     const [formData, setFormData] = useState<{
-        keywords: string[];
+        selectedKeywords: string[];
         countries: string[];
-        predefinedKeywords: string[];
         dataSource: string;
         daysBack: string | number;
         minAds: string | number;
         minDaysRunning: number;
         minAdsForLongRunning: number;
     }>({
-        keywords: [''],
+        selectedKeywords: [],
         countries: [],
-        predefinedKeywords: [],
         dataSource: 'apify',
         daysBack: '',
         minAds: '',
@@ -58,22 +56,22 @@ export default function FacebookAdsIndex({ searches }: Props) {
         minAdsForLongRunning: 5,
     });
 
-    const progressMessages = [
-        { progress: 10, message: 'Iniciando búsqueda...' },
-        { progress: 25, message: 'Conectando con Apify...' },
-        { progress: 40, message: 'Buscando anuncios en Facebook Ads Library...' },
-        { progress: 60, message: 'Analizando resultados...' },
-        { progress: 75, message: 'Procesando datos de anuncios...' },
-        { progress: 85, message: 'Identificando productos ganadores...' },
-        { progress: 95, message: 'Finalizando búsqueda...' },
-    ];
-
     useEffect(() => {
         if (!isSearching) {
             setSearchProgress(0);
             setSearchMessage('');
             return;
         }
+
+        const progressMessages = [
+            { progress: 10, message: 'Iniciando búsqueda...' },
+            { progress: 25, message: 'Conectando con Apify...' },
+            { progress: 40, message: 'Buscando anuncios en Facebook Ads Library...' },
+            { progress: 60, message: 'Analizando resultados...' },
+            { progress: 75, message: 'Procesando datos de anuncios...' },
+            { progress: 85, message: 'Identificando productos ganadores...' },
+            { progress: 95, message: 'Finalizando búsqueda...' },
+        ];
 
         let currentStep = 0;
         const interval = setInterval(() => {
@@ -110,38 +108,18 @@ export default function FacebookAdsIndex({ searches }: Props) {
         'api.whatsapp.com | kit',
         'api.whatsapp.com | educativo',
         'api.whatsapp.com | educacion',
+        'api.whatsapp.com | manualidades',
+        'api.whatsapp.com | desarrollo personal',
+        'api.whatsapp.com | programacion',
     ];
 
-    const handleAddKeyword = () => {
-        setFormData({
-            ...formData,
-            keywords: [...formData.keywords, ''],
-        });
-    };
-
-    const handleRemoveKeyword = (index: number) => {
-        const newKeywords = formData.keywords.filter((_, i) => i !== index);
-        setFormData({ ...formData, keywords: newKeywords });
-    };
-
-    const handleKeywordChange = (index: number, value: string) => {
-        const newKeywords = [...formData.keywords];
-        newKeywords[index] = value;
-        setFormData({ ...formData, keywords: newKeywords });
-    };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         setIsSearching(true);
 
-        // Combinar palabras clave manuales y predefinidas
-        const allKeywords = [
-            ...formData.keywords.filter(k => k.trim() !== ''),
-            ...formData.predefinedKeywords
-        ];
-
         router.post(facebookAds.search.url(), {
-            keywords: allKeywords,
+            selectedKeywords: formData.selectedKeywords,
             countries: formData.countries,
             dataSource: formData.dataSource,
             daysBack: parseInt(formData.daysBack as string) || 0,
@@ -149,7 +127,7 @@ export default function FacebookAdsIndex({ searches }: Props) {
             minDaysRunning: formData.minDaysRunning,
             minAdsForLongRunning: formData.minAdsForLongRunning,
         }, {
-            onSuccess: (page) => {
+            onSuccess: () => {
                 // La respuesta es JSON, así que necesitamos manejarla diferente
                 setIsSearching(false);
             },
@@ -203,44 +181,16 @@ export default function FacebookAdsIndex({ searches }: Props) {
                             </CardHeader>
                             <CardContent>
                                 <form onSubmit={handleSubmit} className="space-y-6">
-                                    {/* Keywords */}
-                                    <div className="space-y-2">
-                                        <Label>Palabras Clave</Label>
-                                        {formData.keywords.map((keyword, index) => (
-                                            <div key={index} className="flex gap-2">
-                                                <Input
-                                                    value={keyword}
-                                                    onChange={(e) => handleKeywordChange(index, e.target.value)}
-                                                    placeholder="Ej: curso pdf, pack fitness"
-                                                    required={index === 0}
-                                                />
-                                                {formData.keywords.length > 1 && (
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        onClick={() => handleRemoveKeyword(index)}
-                                                    >
-                                                        Eliminar
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        ))}
-                                        <Button type="button" variant="outline" onClick={handleAddKeyword}>
-                                            + Agregar Palabra Clave
-                                        </Button>
-
-                                    </div>
-
                                     {/* Palabras Clave Predefinidas y Países */}
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         {/* Palabras Clave Predefinidas */}
                                         <div className="space-y-2">
                                             <Label>Palabras Clave Predefinidas</Label>
                                             <Select onValueChange={(value) => {
-                                                if (!formData.predefinedKeywords.includes(value)) {
+                                                if (!formData.selectedKeywords.includes(value)) {
                                                     setFormData({
                                                         ...formData,
-                                                        predefinedKeywords: [...formData.predefinedKeywords, value]
+                                                        selectedKeywords: [...formData.selectedKeywords, value]
                                                     });
                                                 }
                                             }}>
@@ -256,9 +206,9 @@ export default function FacebookAdsIndex({ searches }: Props) {
                                                 </SelectContent>
                                             </Select>
                                             {/* Badges para mostrar seleccionados */}
-                                            {formData.predefinedKeywords.length > 0 && (
+                                            {formData.selectedKeywords.length > 0 && (
                                                 <div className="flex flex-wrap gap-2 mt-2">
-                                                    {formData.predefinedKeywords.map((keyword) => (
+                                                    {formData.selectedKeywords.map((keyword) => (
                                                         <Badge key={keyword} variant="secondary" className="flex items-center gap-1">
                                                             {keyword.split('|')[1].trim()}
                                                             <button
@@ -266,7 +216,7 @@ export default function FacebookAdsIndex({ searches }: Props) {
                                                                 onClick={() => {
                                                                     setFormData({
                                                                         ...formData,
-                                                                        predefinedKeywords: formData.predefinedKeywords.filter(k => k !== keyword)
+                                                                        selectedKeywords: formData.selectedKeywords.filter(k => k !== keyword)
                                                                     });
                                                                 }}
                                                                 className="ml-1 hover:bg-secondary-foreground/20 rounded-full"
