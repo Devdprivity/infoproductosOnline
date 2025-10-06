@@ -44,7 +44,7 @@ class FacebookAdsController extends Controller
             'minAds' => 'nullable|integer|min:1',
             'minDaysRunning' => 'nullable|integer|min:1',
             'minAdsForLongRunning' => 'nullable|integer|min:1',
-            'dataSource' => 'required|in:apify,simulated',
+            'dataSource' => 'required|in:apify',
         ]);
 
         try {
@@ -54,24 +54,11 @@ class FacebookAdsController extends Controller
                 auth()->id()
             );
 
-            // Si es Apify, usar Job para procesamiento asíncrono
-            if ($validated['dataSource'] === 'apify') {
-                // Despachar Job para procesamiento en background
-                ProcessFacebookAdsJob::dispatch($validated, $adSearch->id);
-                
-                return redirect()->route('facebook-ads.show', $adSearch->id)
-                    ->with('info', 'Búsqueda iniciada. Los resultados aparecerán en unos minutos.');
-            } else {
-                // Para datos simulados, procesar inmediatamente (más rápido)
-                $this->facebookAdsService->searchAdsSimulated(
-                    $validated,
-                    auth()->id(),
-                    $adSearch->id
-                );
-
-                return redirect()->route('facebook-ads.show', $adSearch->id)
-                    ->with('success', 'Búsqueda completada exitosamente');
-            }
+            // Solo usar Apify con Jobs para procesamiento asíncrono
+            ProcessFacebookAdsJob::dispatch($validated, $adSearch->id);
+            
+            return redirect()->route('facebook-ads.show', $adSearch->id)
+                ->with('info', 'Búsqueda iniciada. Los resultados aparecerán en unos minutos.');
 
         } catch (\Exception $e) {
             return back()->withErrors([

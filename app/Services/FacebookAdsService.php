@@ -99,27 +99,6 @@ class FacebookAdsService
     }
 
     /**
-     * Búsqueda simulada (para datos de prueba)
-     */
-    public function searchAdsSimulated(array $params, ?int $userId = null, int $adSearchId): void
-    {
-        $adSearch = AdSearch::find($adSearchId);
-        if (!$adSearch) {
-            throw new \Exception('Búsqueda no encontrada');
-        }
-
-        $adSearch->markAsProcessing();
-
-        // Generar datos simulados
-        $simulatedData = $this->generateSimulatedAds($params);
-        
-        // Guardar datos simulados
-        $this->saveAdsData($simulatedData, $adSearchId);
-
-        $adSearch->markAsCompleted(count($simulatedData));
-    }
-
-    /**
      * Ejecutar búsqueda de anuncios (versión original)
      */
     public function searchAds(array $params, ?int $userId = null): AdSearch
