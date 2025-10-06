@@ -25,7 +25,102 @@ class FacebookAdsService
     ) {}
 
     /**
-     * Ejecutar búsqueda de anuncios
+     * Crear registro de búsqueda (para Jobs)
+     */
+    public function createSearchRecord(array $params, ?int $userId = null): AdSearch
+    {
+        return AdSearch::create([
+            'user_id' => $userId,
+            'keywords' => $params['keywords'],
+            'countries' => $params['countries'],
+            'selected_keywords' => $params['selectedKeywords'] ?? null,
+            'days_back' => $params['daysBack'] ?? 30,
+            'min_ads' => $params['minAds'] ?? 10,
+            'min_days_running' => $params['minDaysRunning'] ?? 30,
+            'min_ads_for_long_running' => $params['minAdsForLongRunning'] ?? 5,
+            'status' => 'pending',
+        ]);
+    }
+
+    /**
+     * Guardar datos de anuncios (para Jobs)
+     */
+    public function saveAdsData(array $adsData, int $adSearchId): void
+    {
+        $adSearch = AdSearch::find($adSearchId);
+        if (!$adSearch) {
+            throw new \Exception('Búsqueda no encontrada');
+        }
+
+        // Guardar anuncios
+        foreach ($adsData as $adData) {
+            FacebookAd::create([
+                'ad_search_id' => $adSearchId,
+                'page_name' => $adData['page_name'],
+                'page_url' => $adData['page_url'],
+                'ads_library_url' => $adData['ads_library_url'],
+                'ad_text' => $adData['ad_text'],
+                'ad_image_url' => $adData['ad_image_url'],
+                'ad_video_url' => $adData['ad_video_url'],
+                'ads_count' => $adData['ads_count'],
+                'days_running' => $adData['days_running'],
+                'country' => $adData['country'],
+                'country_code' => $adData['country_code'],
+                'platforms' => $adData['platforms'],
+                'demographics' => $adData['demographics'],
+                'has_whatsapp' => $adData['has_whatsapp'],
+                'whatsapp_number' => $adData['whatsapp_number'],
+                'matched_keywords' => $adData['matched_keywords'],
+                'search_keyword' => $adData['search_keyword'],
+                'is_winner' => $adData['is_winner'],
+                'is_potential' => $adData['is_potential'],
+                'ad_id' => $adData['ad_id'],
+                'page_id' => $adData['page_id'],
+                'library_id' => $adData['library_id'],
+                'ad_start_date' => $adData['ad_start_date'],
+                'ad_end_date' => $adData['ad_end_date'],
+                'last_seen' => $adData['last_seen'],
+                'creation_date' => $adData['creation_date'],
+                'ad_delivery_start_time' => $adData['ad_delivery_start_time'],
+                'ad_delivery_stop_time' => $adData['ad_delivery_stop_time'],
+                'total_running_time' => $adData['total_running_time'],
+                'ad_spend' => $adData['ad_spend'],
+                'impressions' => $adData['impressions'],
+                'targeting_info' => $adData['targeting_info'],
+                'ad_type' => $adData['ad_type'],
+                'ad_format' => $adData['ad_format'],
+                'ad_status' => $adData['ad_status'],
+                'is_real_data' => $adData['is_real_data'],
+                'is_apify_data' => $adData['is_apify_data'],
+                'data_source' => $adData['data_source'],
+                'raw_data' => $adData['raw_data'],
+            ]);
+        }
+    }
+
+    /**
+     * Búsqueda simulada (para datos de prueba)
+     */
+    public function searchAdsSimulated(array $params, ?int $userId = null, int $adSearchId): void
+    {
+        $adSearch = AdSearch::find($adSearchId);
+        if (!$adSearch) {
+            throw new \Exception('Búsqueda no encontrada');
+        }
+
+        $adSearch->markAsProcessing();
+
+        // Generar datos simulados
+        $simulatedData = $this->generateSimulatedAds($params);
+        
+        // Guardar datos simulados
+        $this->saveAdsData($simulatedData, $adSearchId);
+
+        $adSearch->markAsCompleted(count($simulatedData));
+    }
+
+    /**
+     * Ejecutar búsqueda de anuncios (versión original)
      */
     public function searchAds(array $params, ?int $userId = null): AdSearch
     {

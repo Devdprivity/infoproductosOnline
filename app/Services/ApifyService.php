@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Log;
 
 class ApifyService
 {
-    private const MAX_WAIT_TIME = 240; // 4 minutos
-    private const CHECK_INTERVAL = 5; // 5 segundos
+    private const MAX_WAIT_TIME = 60; // 1 minuto (reducido para Laravel Cloud)
+    private const CHECK_INTERVAL = 2; // 2 segundos (reducido)
 
     private const COUNTRY_NAMES = [
         'CL' => 'Chile',
@@ -51,7 +51,77 @@ class ApifyService
     }
 
     /**
-     * Obtener datos de anuncios usando Apify
+     * Obtener datos de anuncios usando Apify (versión optimizada para Jobs)
+     */
+    public function getAdsDataOptimized(array $params): array
+    {
+        Log::info('🔥 Iniciando scraping OPTIMIZADO con Apify Facebook Ad Library Scraper');
+
+        $allResults = [];
+
+        // Usar selectedKeywords si existe, si no, usar keywords
+        $keywordsToSearch = !empty($params['selectedKeywords'])
+            ? $params['selectedKeywords']
+            : $params['keywords'];
+
+        // Limitar a 2 keywords máximo para Jobs
+        $limitedKeywords = array_slice($keywordsToSearch, 0, 2);
+
+        // Limitar a 2 países máximo para Jobs
+        $limitedCountries = array_slice($params['countries'], 0, 2);
+
+        Log::info('🎯 [OPTIMIZADO] Buscando en países: ' . implode(', ', $limitedCountries));
+        Log::info('🔑 [OPTIMIZADO] Keywords exactas: ' . implode(', ', $limitedKeywords));
+
+        foreach ($limitedCountries as $country) {
+            foreach ($limitedKeywords as $keyword) {
+                Log::info("🔍 [OPTIMIZADO] Ejecutando scraping para '{$keyword}' en {$country}");
+
+                try {
+                    $apifyResults = $this->runApifyActorOptimized($keyword, $country, $params);
+
+                    // Formatear resultados
+                    $formattedResults = array_map(
+                        fn($item) => $this->formatApifyData($item, $keyword, $country),
+                        $apifyResults
+                    );
+
+                    // FILTRO POST-BÚSQUEDA: Validar que los resultados sean relevantes
+                    $filteredResults = $this->filterRelevantResults(
+                        $formattedResults,
+                        $keyword,
+                        $country
+                    );
+
+                    Log::info(sprintf(
+                        '📊 [OPTIMIZADO] De %d anuncios de Apify, %d son relevantes para "%s" en %s',
+                        count($formattedResults),
+                        count($filteredResults),
+                        $keyword,
+                        $country
+                    ));
+
+                    $allResults = array_merge($allResults, $filteredResults);
+
+                    // Límite más bajo para Jobs (30 en lugar de 50)
+                    if (count($allResults) >= 30) {
+                        Log::info('🛑 [OPTIMIZADO] Límite de resultados alcanzado');
+                        break 2;
+                    }
+
+                } catch (\Exception $e) {
+                    Log::error("❌ [OPTIMIZADO] Error con keyword '{$keyword}': {$e->getMessage()}");
+                    continue;
+                }
+            }
+        }
+
+        Log::info(sprintf('✅ [OPTIMIZADO] Apify completado: %d anuncios REALES y RELEVANTES extraídos', count($allResults)));
+        return $allResults;
+    }
+
+    /**
+     * Obtener datos de anuncios usando Apify (versión original)
      */
     public function getAdsData(array $params): array
     {
@@ -137,7 +207,7 @@ class ApifyService
                         break 2;
                     }
 
-                    sleep(1);
+                    // Eliminado sleep(1) - ya no es necesario con Jobs
                 } catch (\Exception $e) {
                     Log::error("❌ Error con keyword '{$keyword}': {$e->getMessage()}");
                     continue;
@@ -321,7 +391,54 @@ class ApifyService
     }
 
     /**
-     * Ejecutar el Actor de Apify
+     * Ejecutar el Actor de Apify (versión optimizada)
+     */
+    private function runApifyActorOptimized(string $keyword, string $country, array $params): array
+    {
+        $searchUrl = sprintf(
+            'https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=%s&q=%s&search_type=keyword_unordered&media_type=all',
+            $country,
+            urlencode($keyword)
+        );
+
+        $input = [
+            'urls' => [['url' => $searchUrl]],
+            'count' => min($params['count'] ?? 100, 100), // Máximo 100 para Jobs
+            'period' => '',
+            'scrapePageAds.activeStatus' => 'all',
+            'scrapePageAds.countryCode' => $country,
+        ];
+
+        Log::info('📡 [OPTIMIZADO] Llamando a Apify Actor: ' . $this->getActorId());
+        Log::info('🔗 [OPTIMIZADO] URL de búsqueda: ' . $searchUrl);
+
+        $response = Http::timeout(30)
+        ->withHeaders([
+            'Authorization' => 'Bearer ' . $this->getApiToken(),
+        ])
+        ->withOptions(['verify' => false])
+        ->post("https://api.apify.com/v2/acts/" . $this->getActorId() . "/runs", $input);
+
+        if (!$response->successful()) {
+            Log::error("❌ [OPTIMIZADO] Error al iniciar Apify Actor: {$response->status()}");
+            throw new \Exception("Apify API error: {$response->status()}");
+        }
+
+        $runData = $response->json();
+
+        if (!isset($runData['data']['id'])) {
+            Log::error("❌ [OPTIMIZADO] No se encontró ID en la respuesta de Apify");
+            throw new \Exception("No se pudo iniciar el Actor de Apify");
+        }
+
+        $runId = $runData['data']['id'];
+        Log::info("⏳ [OPTIMIZADO] Esperando resultados de Apify (Run ID: {$runId})");
+
+        return $this->waitForApifyResultsOptimized($runId);
+    }
+
+    /**
+     * Ejecutar el Actor de Apify (versión original)
      */
     private function runApifyActor(string $keyword, string $country, array $params): array
     {
@@ -372,7 +489,80 @@ class ApifyService
     }
 
     /**
-     * Esperar resultados de Apify
+     * Esperar resultados de Apify (versión optimizada)
+     */
+    private function waitForApifyResultsOptimized(string $runId): array
+    {
+        $startTime = time();
+
+        while ((time() - $startTime) < self::MAX_WAIT_TIME) {
+            $statusResponse = Http::withHeaders([
+                'Authorization' => 'Bearer ' . $this->getApiToken(),
+            ])
+            ->withOptions(['verify' => false])
+            ->get("https://api.apify.com/v2/actor-runs/{$runId}");
+
+            if (!$statusResponse->successful()) {
+                Log::error("❌ [OPTIMIZADO] Error al obtener estado de Apify: {$statusResponse->status()}");
+                throw new \Exception("Error al consultar estado de Apify: {$statusResponse->status()}");
+            }
+
+            $statusData = $statusResponse->json();
+
+            if (!isset($statusData['data']) || !isset($statusData['data']['status'])) {
+                Log::error("❌ [OPTIMIZADO] Respuesta de Apify inválida");
+                throw new \Exception('Respuesta de Apify no tiene la estructura esperada');
+            }
+
+            $status = $statusData['data']['status'];
+
+            Log::info("📊 [OPTIMIZADO] Estado de Apify: {$status}");
+
+            if ($status === 'SUCCEEDED') {
+                if (!isset($statusData['data']['defaultDatasetId'])) {
+                    Log::error("❌ [OPTIMIZADO] No se encontró defaultDatasetId");
+                    throw new \Exception('No se encontró defaultDatasetId en la respuesta de Apify');
+                }
+
+                $datasetId = $statusData['data']['defaultDatasetId'];
+                Log::info("📦 [OPTIMIZADO] Dataset ID: {$datasetId}");
+
+                $resultsResponse = Http::withHeaders([
+                    'Authorization' => 'Bearer ' . $this->getApiToken(),
+                ])
+                ->withOptions(['verify' => false])
+                ->get("https://api.apify.com/v2/datasets/{$datasetId}/items");
+
+                if (!$resultsResponse->successful()) {
+                    Log::error("❌ [OPTIMIZADO] Error al obtener resultados del dataset: {$resultsResponse->status()}");
+                    throw new \Exception("Error al obtener resultados del dataset");
+                }
+
+                $results = $resultsResponse->json();
+
+                if (!is_array($results)) {
+                    Log::error("❌ [OPTIMIZADO] Los resultados no son un array");
+                    $results = [];
+                }
+
+                Log::info(sprintf('✅ [OPTIMIZADO] Apify completado: %d resultados obtenidos', count($results)));
+                return $results;
+
+            } elseif ($status === 'FAILED') {
+                $errorMessage = $statusData['data']['error'] ?? 'Error desconocido';
+                Log::error("❌ [OPTIMIZADO] Apify Actor falló: {$errorMessage}");
+                throw new \Exception("Apify Actor falló: {$errorMessage}");
+            }
+
+            // Usar usleep para micro-pausas más eficientes
+            usleep(self::CHECK_INTERVAL * 1000000); // Convertir segundos a microsegundos
+        }
+
+        throw new \Exception('Timeout esperando resultados de Apify (optimizado)');
+    }
+
+    /**
+     * Esperar resultados de Apify (versión original)
      */
     private function waitForApifyResults(string $runId): array
     {
