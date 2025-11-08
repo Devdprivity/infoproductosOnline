@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\FacebookAdsService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
 class FacebookAdsController extends Controller
@@ -32,19 +33,15 @@ class FacebookAdsController extends Controller
      */
     public function search(Request $request)
     {
-        // Reducir tiempo de ejecución para Laravel Cloud
-        set_time_limit(60); // 60 segundos máximo
-        ini_set('max_execution_time', '60');
+        // Aumentar tiempo de ejecución temporalmente para debugging
+        set_time_limit(300); // 5 minutos para ver si funciona
+        ini_set('max_execution_time', '300');
 
         $validated = $request->validate([
             'selectedKeywords' => 'required|array|min:1',
             'selectedKeywords.*' => 'required|string|max:255',
             'countries' => 'required|array|min:1',
             'countries.*' => 'required|string|size:2',
-            'daysBack' => 'nullable|integer|min:1|max:365',
-            'minAds' => 'nullable|integer|min:1',
-            'minDaysRunning' => 'nullable|integer|min:1',
-            'minAdsForLongRunning' => 'nullable|integer|min:1',
             'dataSource' => 'required|in:apify,simulated',
         ]);
 
@@ -52,24 +49,20 @@ class FacebookAdsController extends Controller
             // Crear registro de búsqueda inmediatamente
             $adSearch = $this->facebookAdsService->createSearchRecord($validated, auth()->id());
             
-            // Buscar primer resultado rápidamente
-            $firstResults = $this->facebookAdsService->searchFirstResults($validated, $adSearch->id);
+            // Procesar búsqueda directamente (una sola búsqueda eficiente)
+            $this->facebookAdsService->processSearchDirectly($validated, $adSearch->id);
             
-            if (count($firstResults) > 0) {
-                // Si encontramos resultados, mostrar inmediatamente
-                return redirect()->route('facebook-ads.show', $adSearch->id)
-                    ->with('success', 'Búsqueda completada. Encontrando más resultados...');
-            } else {
-                // Si no encontramos nada, procesar normalmente
-                $this->facebookAdsService->processSearchDirectly($validated, $adSearch->id);
-                
-                return redirect()->route('facebook-ads.show', $adSearch->id)
-                    ->with('success', 'Búsqueda completada exitosamente');
-            }
+            return redirect()->route('facebook-ads.show', $adSearch->id)
+                ->with('success', 'Búsqueda completada exitosamente');
 
         } catch (\Exception $e) {
+            Log::error('Error en búsqueda de Facebook Ads: ' . $e->getMessage(), [
+                'user_id' => auth()->id(),
+                'params' => $validated
+            ]);
+            
             return back()->withErrors([
-                'search' => 'Error al realizar la búsqueda: ' . $e->getMessage()
+                'search' => 'Error al realizar la búsqueda. Por favor intenta de nuevo.'
             ]);
         }
     }
@@ -88,16 +81,163 @@ class FacebookAdsController extends Controller
             abort(404, 'Búsqueda no encontrada');
         }
 
-        // Debug: verificar que los anuncios tengan IDs
+        // Calcular días de circulación real y reclasificar anuncios
+        $winnersCount = 0;
+        $potentialsCount = 0;
+        $whatsappCount = 0;
+        $uniquePages = [];
+        
         foreach ($search->facebookAds as $ad) {
+            $ad->real_days_in_circulation = $this->calculateRealDaysInCirculation($ad);
+            
+            // Reclasificar usando días reales
+            $this->reclassifyAd($ad);
+            
+            // Contar métricas por página única (no por anuncio individual)
+            $pageName = $ad->page_name;
+            if (!isset($uniquePages[$pageName])) {
+                $uniquePages[$pageName] = [
+                    'is_winner' => $ad->is_winner,
+                    'is_potential' => $ad->is_potential,
+                    'has_whatsapp' => $ad->has_whatsapp
+                ];
+                
+                // Contar métricas solo una vez por página
+                if ($ad->is_winner) {
+                    $winnersCount++;
+                }
+                if ($ad->is_potential) {
+                    $potentialsCount++;
+                }
+                if ($ad->has_whatsapp) {
+                    $whatsappCount++;
+                }
+            }
+            
+            // Debug: verificar que los anuncios tengan IDs
             if (!$ad->id) {
                 \Log::error('FacebookAd sin ID:', ['ad' => $ad->toArray()]);
             }
         }
 
+        // Actualizar métricas en el objeto search (contando páginas únicas)
+        $search->total_results = count($uniquePages);
+        $search->winners_count = $winnersCount;
+        $search->potential_count = $potentialsCount;
+        $search->whatsapp_count = $whatsappCount;
+
+        Log::info("📊 Métricas actualizadas: Total: {$search->total_results}, Ganadores: {$winnersCount}, Potenciales: {$potentialsCount}, WhatsApp: {$whatsappCount}");
+
+        // Debug: verificar números de WhatsApp
+        $adsWithWhatsAppNumbers = $search->facebookAds->where('has_whatsapp', true)->whereNotNull('whatsapp_number');
+        Log::info("🔍 Anuncios con números de WhatsApp: " . $adsWithWhatsAppNumbers->count());
+        foreach ($adsWithWhatsAppNumbers->take(3) as $ad) {
+            Log::info("📱 {$ad->page_name}: {$ad->whatsapp_number}");
+        }
+
         return Inertia::render('facebook-ads/show', [
             'search' => $search,
         ]);
+    }
+
+    /**
+     * Calcular días de circulación real usando información de Apify
+     */
+    private function calculateRealDaysInCirculation($ad): int
+    {
+        Log::debug("📅 Calculando días reales para anuncio: {$ad->page_name}", [
+            'ad_id' => $ad->id,
+            'apify_original_timestamp' => $ad->apify_original_timestamp,
+            'apify_original_date_string' => $ad->apify_original_date_string,
+            'apify_parsed_date' => $ad->apify_parsed_date,
+            'apify_date_debug_info' => $ad->apify_date_debug_info,
+            'days_running' => $ad->days_running
+        ]);
+
+        // PRIORIDAD 1: Usar fecha parseada de Apify si está disponible
+        if ($ad->apify_parsed_date) {
+            try {
+                $startDate = \Carbon\Carbon::parse($ad->apify_parsed_date);
+                $days = now()->diffInDays($startDate);
+                Log::debug("✅ Usando apify_parsed_date: {$days} días desde {$startDate->toISOString()}");
+                return max(1, $days);
+            } catch (\Exception $e) {
+                Log::warning("Error parseando apify_parsed_date: " . $e->getMessage());
+            }
+        }
+
+        // PRIORIDAD 2: Usar timestamp original de Apify
+        if ($ad->apify_original_timestamp) {
+            try {
+                $startDate = \Carbon\Carbon::createFromTimestamp($ad->apify_original_timestamp);
+                $days = now()->diffInDays($startDate);
+                Log::debug("✅ Usando apify_original_timestamp: {$days} días desde {$startDate->toISOString()}");
+                return max(1, $days);
+            } catch (\Exception $e) {
+                Log::warning("Error parseando apify_original_timestamp: " . $e->getMessage());
+            }
+        }
+
+        // FALLBACK: Usar campos existentes (excluir last_seen porque es siempre now())
+        $dateFields = [
+            'ad_start_date',
+            'ad_delivery_start_time',
+            'creation_date'
+        ];
+
+        foreach ($dateFields as $field) {
+            if ($ad->$field) {
+                try {
+                    $startDate = \Carbon\Carbon::parse($ad->$field);
+                    $days = now()->diffInDays($startDate);
+                    Log::debug("✅ Usando campo existente {$field}: {$days} días desde {$startDate->toISOString()}");
+                    return max(1, $days);
+                } catch (\Exception $e) {
+                    Log::warning("Error parseando campo {$field}: " . $e->getMessage());
+                }
+            }
+        }
+
+        // Si no hay ninguna fecha válida, usar un valor más realista basado en el tipo de anuncio
+        $fallbackDays = 30; // Valor por defecto más realista
+        
+        // Si es un anuncio con WhatsApp, probablemente lleva más tiempo
+        if ($ad->has_whatsapp) {
+            $fallbackDays = 45;
+        }
+        
+        // Si es marcado como ganador, probablemente lleva mucho tiempo
+        if ($ad->is_winner) {
+            $fallbackDays = 60;
+        }
+        
+        Log::warning("⚠️ No hay fecha válida para {$ad->page_name}, usando fallback: {$fallbackDays} días");
+        return $fallbackDays;
+    }
+
+    /**
+     * Reclasificar anuncio usando días reales de circulación
+     */
+    private function reclassifyAd($ad): void
+    {
+        $realDays = $ad->real_days_in_circulation;
+        $hasWhatsApp = $ad->has_whatsapp;
+        
+        // Nueva clasificación basada en días reales
+        $isWinner = $realDays >= 30 && $hasWhatsApp;
+        $isPotential = ($realDays >= 7 && $realDays < 30 && $hasWhatsApp) || 
+                       ($realDays >= 30);
+        
+        // Actualizar propiedades del objeto (no guardar en BD por ahora)
+        $ad->is_winner = $isWinner;
+        $ad->is_potential = $isPotential;
+        
+        // Log de reclasificación
+        $classification = $isWinner ? '🏆 GANADOR' : ($isPotential ? '⭐ POTENCIAL' : '📊 NORMAL');
+        Log::debug("🔄 Reclasificación '{$ad->page_name}': {$classification} | " .
+                   "Días reales: {$realDays} | " .
+                   "WhatsApp: " . ($hasWhatsApp ? 'SÍ' : 'NO') . " | " .
+                   "ID: {$ad->id}");
     }
 
     /**

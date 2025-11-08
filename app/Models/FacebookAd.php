@@ -47,6 +47,10 @@ class FacebookAd extends Model
         'is_apify_data',
         'data_source',
         'raw_data',
+        'apify_original_timestamp',
+        'apify_original_date_string',
+        'apify_parsed_date',
+        'apify_date_debug_info',
     ];
 
     protected $casts = [
@@ -68,6 +72,8 @@ class FacebookAd extends Model
         'creation_date' => 'datetime',
         'ad_delivery_start_time' => 'datetime',
         'ad_delivery_stop_time' => 'datetime',
+        'apify_parsed_date' => 'datetime',
+        'apify_date_debug_info' => 'array',
     ];
 
     /**
@@ -116,5 +122,54 @@ class FacebookAd extends Model
     public function scopeRealData($query)
     {
         return $query->where('is_real_data', true);
+    }
+
+    /**
+     * Calcular días en circulación usando información almacenada de Apify
+     */
+    public function calculateDaysInCirculation(): int
+    {
+        // Si tenemos fecha parseada de Apify, usarla
+        if ($this->apify_parsed_date) {
+            $days = now()->diffInDays($this->apify_parsed_date);
+            return max(1, $days);
+        }
+
+        // Si tenemos timestamp original, calcular desde ahí
+        if ($this->apify_original_timestamp) {
+            try {
+                $date = \Carbon\Carbon::createFromTimestamp($this->apify_original_timestamp);
+                $days = now()->diffInDays($date);
+                return max(1, $days);
+            } catch (\Exception $e) {
+                // Si falla, usar campos existentes como fallback
+            }
+        }
+
+        // Fallback a campos existentes
+        $dateFields = [
+            'ad_start_date',
+            'ad_delivery_start_time', 
+            'creation_date',
+            'last_seen'
+        ];
+
+        foreach ($dateFields as $field) {
+            if ($this->$field) {
+                $days = now()->diffInDays($this->$field);
+                return max(1, $days);
+            }
+        }
+
+        // Si no hay ninguna fecha válida, retornar 1 día por defecto
+        return 1;
+    }
+
+    /**
+     * Obtener información de debug de fechas
+     */
+    public function getDateDebugInfo(): array
+    {
+        return $this->apify_date_debug_info ?? [];
     }
 }

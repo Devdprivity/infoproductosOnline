@@ -12,7 +12,7 @@ import {
 import { dashboard } from '@/routes';
 import { type NavItem } from '@/types';
 import { Link } from '@inertiajs/react';
-import { LayoutGrid, Users, Facebook, Copy } from 'lucide-react';
+import { LayoutGrid, Users, Facebook, Copy, MessageCircle, Workflow } from 'lucide-react';
 import AppLogo from './app-logo';
 
 const mainNavItems: NavItem[] = [
@@ -51,6 +51,26 @@ const adsNavItems: NavItem[] = [
     },
 ];
 
+const whatsappNavItems: NavItem[] = [
+    {
+        title: 'WhatsApp',
+        href: '/whatsapp',
+        icon: MessageCircle,
+        items: [
+            {
+                title: 'Instancias',
+                href: '/whatsapp',
+                icon: MessageCircle,
+            },
+            {
+                title: 'Leads',
+                href: '/whatsapp/leads',
+                icon: MessageCircle,
+            },
+        ],
+    },
+];
+
 export function AppSidebar() {
     return (
         <Sidebar collapsible="icon" variant="inset">
@@ -70,6 +90,7 @@ export function AppSidebar() {
                 <NavMain items={mainNavItems} title="Platform" />
                 <NavMain items={userNavItems} title="Usuarios" />
                 <NavMain items={adsNavItems} title="Ads" />
+                <NavMain items={whatsappNavItems} title="Automatización" />
             </SidebarContent>
 
             <SidebarFooter>

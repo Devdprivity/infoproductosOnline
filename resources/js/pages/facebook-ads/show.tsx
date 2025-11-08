@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AppLayout from '@/layouts/app-layout';
-import { ArrowLeft, Download, ExternalLink, Trophy, TrendingUp, MessageCircle, CopyPlus, RefreshCw, Video, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, Trophy, TrendingUp, MessageCircle, CopyPlus, RefreshCw, Video, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
 import facebookAds from '@/routes/facebook-ads';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -51,6 +51,11 @@ interface FacebookAd {
     data_source?: string;
     raw_data?: any;
     demographics?: any;
+    apify_original_timestamp?: number;
+    apify_original_date_string?: string;
+    apify_parsed_date?: string;
+    apify_date_debug_info?: any;
+    real_days_in_circulation?: number;
 }
 
 interface AdSearch {
@@ -61,6 +66,7 @@ interface AdSearch {
     total_results: number;
     winners_count: number;
     potential_count: number;
+    whatsapp_count?: number;
     data_source: string;
     created_at: string;
     processing_time?: number;
@@ -84,6 +90,48 @@ export default function FacebookAdsShow({ search }: Props) {
     const [generating, setGenerating] = useState<boolean>(false);
     const [regeneratingImage, setRegeneratingImage] = useState<boolean>(false);
     const [generatingVideo, setGeneratingVideo] = useState<boolean>(false);
+
+    // Calcular días activos usando el valor calculado en el controller
+    const calculateDaysActive = (ad: FacebookAd): number => {
+        // Usar el valor calculado en el controller si está disponible
+        if (ad.real_days_in_circulation !== undefined && ad.real_days_in_circulation > 0) {
+            console.log('✅ Usando días calculados en controller:', ad.real_days_in_circulation, 'para', ad.page_name);
+            return ad.real_days_in_circulation;
+        }
+
+        // Fallback al cálculo local si no hay valor del controller
+        console.log('⚠️ No hay valor del controller, calculando localmente para:', ad.page_name);
+        
+        // Intentar múltiples fuentes de fecha
+        const startDate = ad.ad_start_date || ad.ad_delivery_start_time || ad.creation_date || ad.last_seen;
+        
+        if (!startDate) {
+            console.log('No hay fecha disponible para:', ad.page_name);
+            return 30; // Valor por defecto razonable
+        }
+
+        try {
+            const start = new Date(startDate);
+            
+            // Validar que la fecha no sea inválida
+            if (isNaN(start.getTime())) {
+                console.log('Fecha inválida:', startDate);
+                return 30;
+            }
+            
+            const now = new Date();
+            const diffTime = Math.abs(now.getTime() - start.getTime());
+            const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+            
+            console.log('Días calculados localmente:', diffDays, 'desde', start.toISOString());
+            
+            // Si es menos de 1 día, mostrar al menos 1
+            return Math.max(1, diffDays);
+        } catch (e) {
+            console.error('Error calculando días:', e);
+            return 30;
+        }
+    };
 
     // Paginación
     const [winnersPage, setWinnersPage] = useState(1);
@@ -195,7 +243,7 @@ export default function FacebookAdsShow({ search }: Props) {
                                 {ad.page_name}
                             </CardTitle>
                             <CardDescription className="mt-1">
-                                {ad.country} • {ad.days_running} días activo • {ad.ads_count} anuncios
+                                {ad.country} • {calculateDaysActive(ad)} días en circulación • {repeatCount} {repeatCount === 1 ? 'anuncio' : 'anuncios'}
                             </CardDescription>
                         </div>
                         <div className="flex flex-col gap-1 mt-8">
@@ -204,7 +252,7 @@ export default function FacebookAdsShow({ search }: Props) {
                             {ad.has_whatsapp && (
                                 <Badge className="bg-green-500">
                                     <MessageCircle className="w-3 h-3 mr-1" />
-                                    WhatsApp
+                                    {ad.whatsapp_number ? ad.whatsapp_number : 'WhatsApp'}
                                 </Badge>
                             )}
                         </div>
@@ -212,18 +260,25 @@ export default function FacebookAdsShow({ search }: Props) {
                 </CardHeader>
             <CardContent className="space-y-4">
                 {/* Imagen del anuncio */}
-                {ad.ad_image_url && (
-                    <div className="aspect-video w-full overflow-hidden rounded-lg bg-gray-100">
+                <div className="aspect-video w-full overflow-hidden rounded-lg bg-gray-100">
+                    {ad.ad_image_url ? (
                         <img
                             src={ad.ad_image_url}
                             alt={ad.page_name}
                             className="w-full h-full object-cover"
                             onError={(e) => {
-                                (e.target as HTMLImageElement).src = 'https://via.placeholder.com/600x400?text=Sin+Imagen';
+                                (e.target as HTMLImageElement).src = 'https://via.placeholder.com/600x400?text=Imagen+No+Disponible';
                             }}
                         />
-                    </div>
-                )}
+                    ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-gray-200">
+                            <div className="text-center text-gray-500">
+                                <div className="text-4xl mb-2">🖼️</div>
+                                <div className="text-sm">Sin imagen disponible</div>
+                            </div>
+                        </div>
+                    )}
+                </div>
 
                 {/* Texto del anuncio */}
                 {ad.ad_text && (
@@ -281,6 +336,18 @@ export default function FacebookAdsShow({ search }: Props) {
                             </Button>
                         </a>
                     )}
+                    <Button 
+                        variant="outline" 
+                        size="sm" 
+                        onClick={() => {
+                            if (ad.ad_id) {
+                                window.open(`https://www.facebook.com/ads/library/?id=${ad.ad_id}`, '_blank', 'noopener,noreferrer');
+                            }
+                        }}
+                    >
+                        <Eye className="w-4 h-4 mr-2" />
+                        Ver Anuncio
+                    </Button>
                     <Button variant="default" size="sm" onClick={() => { setCloneAd(ad); setGenerated(''); setGeneratedImage(''); setImageUrl(ad.ad_image_url || ''); setGeneratedVideo(''); setPrice(''); setCountry(ad.country_code || 'CO'); setCloneOpen(true); }}>
                         <CopyPlus className="w-4 h-4 mr-2" />
                         Clonar
@@ -411,7 +478,7 @@ export default function FacebookAdsShow({ search }: Props) {
                                 <CardDescription>Con WhatsApp</CardDescription>
                                 <CardTitle className="text-3xl text-green-500 flex items-center gap-2">
                                     <MessageCircle className="w-6 h-6" />
-                                    {search.facebook_ads.filter(ad => ad.has_whatsapp).length}
+                                    {search.whatsapp_count ?? search.facebook_ads.filter(ad => ad.has_whatsapp).length}
                                 </CardTitle>
                             </CardHeader>
                         </Card>

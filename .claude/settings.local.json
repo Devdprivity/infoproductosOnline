@@ -14,7 +14,10 @@
       "Bash(Get-Content \"E:\\desarrolloweb\\Infoproductos\\app\\Http\\Controllers\\FacebookAdsController.php\" -Tail 30)",
       "Bash(Get-Content \"E:\\desarrolloweb\\Infoproductos\\storage\\logs\\laravel.log\" -Tail 50)",
       "Read(//e/DesarrolloWeb/Infoproductos/storage/app/public/**)",
-      "Bash(Get-Content \"E:\\desarrolloweb\\Infoproductos\\storage\\logs\\laravel.log\" -Tail 100)"
+      "Bash(Get-Content \"E:\\desarrolloweb\\Infoproductos\\storage\\logs\\laravel.log\" -Tail 100)",
+      "Bash(curl:*)",
+      "Bash(php:*)",
+      "Bash(if not exist tokens mkdir tokens)"
     ],
     "deny": [],
     "ask": []

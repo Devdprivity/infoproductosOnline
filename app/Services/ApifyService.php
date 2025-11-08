@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Log;
 
 class ApifyService
 {
-    private const MAX_WAIT_TIME = 240; // 4 minutos (restaurado)
-    private const CHECK_INTERVAL = 5; // 5 segundos (restaurado)
+    private const MAX_WAIT_TIME = 30; // Reducido para evitar timeout de 60s en Laravel Cloud
+    private const CHECK_INTERVAL = 2; // 2 segundos para ser más rápido
 
     private const COUNTRY_NAMES = [
         'CL' => 'Chile',
@@ -19,6 +19,7 @@ class ApifyService
         'CO' => 'Colombia',
         'EC' => 'Ecuador',
         'BO' => 'Bolivia',
+        'VE' => 'Venezuela',
     ];
 
     private ?string $apiToken = null;
@@ -124,7 +125,7 @@ class ApifyService
 
                     // Formatear resultados
                     $formattedResults = array_map(
-                        fn($item) => $this->formatApifyData($item, $keyword, $country),
+                        fn($item) => $this->formatApifyData($item, $keyword, $country, $params),
                         $apifyResults
                     );
 
@@ -145,8 +146,8 @@ class ApifyService
 
                     $allResults = array_merge($allResults, $filteredResults);
 
-                    // Límite muy bajo para ser rápido (solo 5 resultados)
-                    if (count($allResults) >= 5) {
+                    // Límite aumentado para búsqueda rápida (20 resultados)
+                    if (count($allResults) >= 20) {
                         Log::info('⚡ [RÁPIDO] Límite de resultados alcanzado');
                         break 2;
                     }
@@ -159,7 +160,38 @@ class ApifyService
         }
 
         Log::info(sprintf('⚡ [RÁPIDO] Búsqueda rápida completada: %d anuncios extraídos', count($allResults)));
+        
+        // Ordenar por fecha de circulación (más reciente primero)
+        usort($allResults, function($a, $b) {
+            $dateA = $a['ad_delivery_start_time'] ?? $a['ad_creation_time'] ?? $a['start_date'] ?? $a['created_at'] ?? $a['first_seen'] ?? 0;
+            $dateB = $b['ad_delivery_start_time'] ?? $b['ad_creation_time'] ?? $b['start_date'] ?? $b['created_at'] ?? $b['first_seen'] ?? 0;
+            
+            // Convertir a timestamps si es necesario
+            if (is_string($dateA)) {
+                $dateA = strtotime($dateA) ?: 0;
+            }
+            if (is_string($dateB)) {
+                $dateB = strtotime($dateB) ?: 0;
+            }
+            
+            return $dateB <=> $dateA; // Descendente (más reciente primero)
+        });
+        
+        Log::info('📅 [RÁPIDO] Anuncios ordenados por fecha de circulación (más reciente primero)');
+        
         return $allResults;
+    }
+
+    /**
+     * Construir URL de búsqueda de Facebook Ads con filtros
+     */
+    private function buildSearchUrl(string $keyword, string $country, array $params): string
+    {
+        // URL SIMPLE: Solo active_status=all, país y palabra clave
+        // Los filtros de fecha y plataforma se aplicarán en el frontend
+        $baseUrl = 'https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=%s&q=%s&search_type=keyword_unordered&media_type=all';
+        
+        return sprintf($baseUrl, $country, urlencode($keyword));
     }
 
     /**
@@ -167,17 +199,16 @@ class ApifyService
      */
     private function runApifyActorQuick(string $keyword, string $country, array $params): array
     {
-        $searchUrl = sprintf(
-            'https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=%s&q=%s&search_type=keyword_unordered&media_type=all',
-            $country,
-            urlencode($keyword)
-        );
+        $searchUrl = $this->buildSearchUrl($keyword, $country, $params);
+
+        $period = $this->calculatePeriod($params);
+        Log::debug("📅 [RÁPIDO] Período calculado: '{$period}'");
 
         $input = [
             'urls' => [['url' => $searchUrl]],
-            'count' => 20, // Muy pocos resultados para ser rápido
-            'period' => '',
-            'scrapePageAds.activeStatus' => 'all',
+            'count' => 100, // Más resultados para búsqueda rápida
+            'period' => $period,
+            'activeStatus' => 'all',
             'scrapePageAds.countryCode' => $country,
         ];
 
@@ -209,12 +240,12 @@ class ApifyService
     }
 
     /**
-     * Esperar resultados de Apify de forma rápida (máximo 60 segundos)
+     * Esperar resultados de Apify de forma rápida (máximo 30 segundos)
      */
     private function waitForApifyResultsQuick(string $runId): array
     {
         $startTime = time();
-        $maxWaitTime = 60; // Solo 60 segundos para ser rápido
+        $maxWaitTime = 25; // 25 segundos para búsqueda rápida
         $checkInterval = 3; // 3 segundos entre checks
 
         while ((time() - $startTime) < $maxWaitTime) {
@@ -279,7 +310,7 @@ class ApifyService
             sleep($checkInterval);
         }
 
-        Log::warning("⚠️ [RÁPIDO] Timeout esperando resultados de Apify (60 segundos)");
+        Log::warning("⚠️ [RÁPIDO] Timeout esperando resultados de Apify (25 segundos)");
         return []; // Devolver array vacío en lugar de lanzar excepción
     }
 
@@ -312,7 +343,7 @@ class ApifyService
 
                     // Formatear resultados
                     $formattedResults = array_map(
-                        fn($item) => $this->formatApifyData($item, $keyword, $country),
+                        fn($item) => $this->formatApifyData($item, $keyword, $country, $params),
                         $apifyResults
                     );
 
@@ -363,7 +394,7 @@ class ApifyService
 
                     $allResults = array_merge($allResults, $filteredResults);
 
-                    if (count($allResults) >= 50) {
+                    if (count($allResults) >= 200) {
                         Log::info('🛑 Límite de resultados alcanzado');
                         break 2;
                     }
@@ -377,6 +408,25 @@ class ApifyService
         }
 
         Log::info(sprintf('✅ Apify completado: %d anuncios REALES y RELEVANTES extraídos', count($allResults)));
+        
+        // Ordenar por fecha de circulación (más reciente primero)
+        usort($allResults, function($a, $b) {
+            $dateA = $a['ad_delivery_start_time'] ?? $a['ad_creation_time'] ?? $a['start_date'] ?? $a['created_at'] ?? $a['first_seen'] ?? 0;
+            $dateB = $b['ad_delivery_start_time'] ?? $b['ad_creation_time'] ?? $b['start_date'] ?? $b['created_at'] ?? $b['first_seen'] ?? 0;
+            
+            // Convertir a timestamps si es necesario
+            if (is_string($dateA)) {
+                $dateA = strtotime($dateA) ?: 0;
+            }
+            if (is_string($dateB)) {
+                $dateB = strtotime($dateB) ?: 0;
+            }
+            
+            return $dateB <=> $dateA; // Descendente (más reciente primero)
+        });
+        
+        Log::info('📅 Anuncios ordenados por fecha de circulación (más reciente primero)');
+        
         return $allResults;
     }
 
@@ -529,6 +579,7 @@ class ApifyService
             '+591' => 'BO',  // Bolivia
             '+34' => 'ES',   // España
             '+1' => 'US',    // USA/Canadá
+            '+58' => 'VE',   // Venezuela
         ];
 
         // Buscar el prefijo más largo que coincida
@@ -556,17 +607,13 @@ class ApifyService
      */
     private function runApifyActorOptimized(string $keyword, string $country, array $params): array
     {
-        $searchUrl = sprintf(
-            'https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=%s&q=%s&search_type=keyword_unordered&media_type=all',
-            $country,
-            urlencode($keyword)
-        );
+        $searchUrl = $this->buildSearchUrl($keyword, $country, $params);
 
         $input = [
             'urls' => [['url' => $searchUrl]],
             'count' => min($params['count'] ?? 100, 100), // Máximo 100 para Jobs
-            'period' => '',
-            'scrapePageAds.activeStatus' => 'all',
+            'period' => $this->calculatePeriod($params),
+            'activeStatus' => 'all',
             'scrapePageAds.countryCode' => $country,
         ];
 
@@ -603,17 +650,16 @@ class ApifyService
      */
     private function runApifyActor(string $keyword, string $country, array $params): array
     {
-        $searchUrl = sprintf(
-            'https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=%s&q=%s&search_type=keyword_unordered&media_type=all',
-            $country,
-            urlencode($keyword)
-        );
+        $searchUrl = $this->buildSearchUrl($keyword, $country, $params);
+
+        $period = $this->calculatePeriod($params);
+        Log::debug("📅 Período calculado: '{$period}'");
 
         $input = [
             'urls' => [['url' => $searchUrl]],
-            'count' => $params['count'] ?? 200, // Usar parámetro del usuario, default 200 para traer más resultados
-            'period' => '',
-            'scrapePageAds.activeStatus' => 'all',
+            'count' => $params['count'] ?? 500, // Usar parámetro del usuario, default 500 para traer más resultados
+            'period' => $period,
+            'activeStatus' => 'all',
             'scrapePageAds.countryCode' => $country, // IMPORTANTE: Usar país específico, no 'ALL'
         ];
 
@@ -655,8 +701,9 @@ class ApifyService
     private function waitForApifyResultsOptimized(string $runId): array
     {
         $startTime = time();
+        $maxWaitTime = 25; // 25 segundos para búsqueda optimizada (margen de 35s)
 
-        while ((time() - $startTime) < self::MAX_WAIT_TIME) {
+        while ((time() - $startTime) < $maxWaitTime) {
             $statusResponse = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $this->getApiToken(),
             ])
@@ -727,8 +774,9 @@ class ApifyService
     private function waitForApifyResults(string $runId): array
     {
         $startTime = time();
+        $maxWaitTime = 240; // 240 segundos (4 minutos) para ver si funciona
 
-        while ((time() - $startTime) < self::MAX_WAIT_TIME) {
+        while ((time() - $startTime) < $maxWaitTime) {
             $statusResponse = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $this->getApiToken(),
             ])
@@ -762,6 +810,11 @@ class ApifyService
 
                 $datasetId = $statusData['data']['defaultDatasetId'];
                 Log::info("📦 Dataset ID: {$datasetId}");
+                
+                // Log de estadísticas de Apify
+                if (isset($statusData['data']['stats'])) {
+                    Log::info("📊 Estadísticas de Apify: " . json_encode($statusData['data']['stats'], JSON_PRETTY_PRINT));
+                }
 
                 $resultsResponse = Http::withHeaders([
                     'Authorization' => 'Bearer ' . $this->getApiToken(),
@@ -782,7 +835,14 @@ class ApifyService
                     $results = [];
                 }
 
-                Log::info(sprintf('✅ Apify completado: %d resultados obtenidos', count($results)));
+                Log::info(sprintf('✅ Apify completado: %d resultados obtenidos del dataset', count($results)));
+                
+                // Log detallado de los primeros resultados
+                if (count($results) > 0) {
+                    Log::debug("📝 Primer resultado de Apify: " . json_encode(array_slice($results, 0, 1), JSON_PRETTY_PRINT));
+                } else {
+                    Log::warning("⚠️ Apify no devolvió ningún resultado desde el dataset");
+                }
 
                 return $results;
             } elseif ($status === 'FAILED') {
@@ -794,13 +854,14 @@ class ApifyService
             sleep(self::CHECK_INTERVAL);
         }
 
-        throw new \Exception('Timeout esperando resultados de Apify');
+        Log::warning('⚠️ Timeout esperando resultados de Apify (240 segundos)');
+        return []; // Devolver array vacío en lugar de lanzar excepción
     }
 
     /**
      * Formatear datos de Apify
      */
-    private function formatApifyData(array $apifyItem, string $keyword, string $country): array
+    private function formatApifyData(array $apifyItem, string $keyword, string $country, array $params = []): array
     {
         $snapshot = $apifyItem['snapshot'] ?? [];
 
@@ -822,7 +883,7 @@ class ApifyService
         $adText = (string)$adText;
 
         // Extraer imagen
-        $adImageUrl = $this->extractImageUrl($snapshot, $apifyItem);
+        $adImageUrl = $this->extractImageUrl($apifyItem);
 
         // Extraer video
         $adVideoUrl = $this->extractVideoUrl($snapshot);
@@ -830,13 +891,19 @@ class ApifyService
         // Calcular días de ejecución
         $adStartDate = $apifyItem['ad_delivery_start_time'] ??
                        $apifyItem['ad_creation_time'] ??
-                       $apifyItem['start_date'] ?? null;
+                       $apifyItem['start_date'] ??
+                       $apifyItem['created_at'] ??
+                       $apifyItem['first_seen'] ??
+                       null;
 
-        $daysRunning = $this->calculateDaysRunning($adStartDate);
+        // Almacenar información de fechas originales de Apify para debug y cálculo posterior
+        $apifyDateInfo = $this->extractApifyDateInfo($apifyItem, $adStartDate, $params);
+        $daysRunning = $this->calculateDaysRunning($adStartDate, $params);
 
         // Clasificar anuncio
         $hasWhatsApp = $this->checkForWhatsApp($adText) ||
-                      $this->checkForWhatsApp($apifyItem['page_name'] ?? '');
+                      $this->checkForWhatsApp($apifyItem['page_name'] ?? '') ||
+                      $this->checkForWhatsAppFromApifyFields($apifyItem);
 
         $isWinner = $daysRunning >= 30 && $hasWhatsApp;
         $isPotential = ($daysRunning >= 7 && $daysRunning < 30 && $hasWhatsApp) ||
@@ -880,17 +947,18 @@ class ApifyService
             'platforms' => $apifyItem['platforms'] ?? ['Facebook'],
             'demographics' => $apifyItem['demographics'] ?? null,
             'has_whatsapp' => $hasWhatsApp,
-            'whatsapp_number' => $this->extractWhatsApp($adText),
+            'whatsapp_number' => $this->extractWhatsApp($adText) ?? 
+                                 $this->extractWhatsAppFromApifyFields($apifyItem),
             'matched_keywords' => ["apify | {$keyword}"],
             'search_keyword' => $keyword,
             'is_winner' => $isWinner,
             'is_potential' => $isPotential,
-            'ad_id' => $apifyItem['ad_id'] ?? $apifyItem['id'] ?? null,
+            'ad_id' => $apifyItem['ad_archive_id'] ?? $apifyItem['ad_id'] ?? $apifyItem['id'] ?? null,
             'page_id' => $apifyItem['page_id'] ?? null,
             'library_id' => $apifyItem['ad_archive_id'] ?? $apifyItem['library_id'] ?? null,
             'ad_start_date' => $this->parseDate($apifyItem['ad_delivery_start_time'] ?? null),
             'ad_end_date' => $this->parseDate($apifyItem['ad_delivery_stop_time'] ?? null),
-            'last_seen' => now(),
+            'last_seen' => $this->parseDate($apifyItem['last_seen'] ?? null),
             'creation_date' => $this->parseDate($apifyItem['ad_creation_time'] ?? null),
             'ad_delivery_start_time' => $this->parseDate($apifyItem['ad_delivery_start_time'] ?? null),
             'ad_delivery_stop_time' => $this->parseDate($apifyItem['ad_delivery_stop_time'] ?? null),
@@ -905,15 +973,126 @@ class ApifyService
             'is_apify_data' => true,
             'data_source' => 'apify',
             'raw_data' => $apifyItem,
+            // Campos para almacenar fechas originales de Apify
+            'apify_original_timestamp' => $apifyDateInfo['original_timestamp'],
+            'apify_original_date_string' => $apifyDateInfo['original_date_string'],
+            'apify_parsed_date' => $apifyDateInfo['parsed_date'],
+            'apify_date_debug_info' => $apifyDateInfo['debug_info'],
+        ];
+    }
+
+    /**
+     * Extraer información de fechas originales de Apify para almacenamiento y debug
+     */
+    private function extractApifyDateInfo(array $apifyItem, $adStartDate, array $params = []): array
+    {
+        $debugInfo = [
+            'timestamp_original' => $adStartDate,
+            'timestamp_type' => gettype($adStartDate),
+            'params_circulation_from' => $params['circulationDateFrom'] ?? null,
+            'params_circulation_to' => $params['circulationDateTo'] ?? null,
+            'calculation_time' => now()->toISOString(),
+            'available_date_fields' => []
+        ];
+
+        // Recopilar todos los campos de fecha disponibles en el item de Apify
+        $dateFields = [
+            'ad_delivery_start_time',
+            'ad_delivery_stop_time', 
+            'ad_creation_time',
+            'start_date',
+            'created_at',
+            'first_seen',
+            'last_seen',
+            'snapshot.created_at',
+            'snapshot.start_date'
+        ];
+
+        foreach ($dateFields as $field) {
+            $value = null;
+            if (strpos($field, '.') !== false) {
+                // Campo anidado como 'snapshot.created_at'
+                $parts = explode('.', $field);
+                $value = $apifyItem[$parts[0]][$parts[1]] ?? null;
+            } else {
+                $value = $apifyItem[$field] ?? null;
+            }
+            
+            if ($value !== null) {
+                $debugInfo['available_date_fields'][$field] = [
+                    'value' => $value,
+                    'type' => gettype($value),
+                    'timestamp' => is_numeric($value) ? $value : null
+                ];
+            }
+        }
+
+        // Determinar timestamp original
+        $originalTimestamp = null;
+        $originalDateString = null;
+        $parsedDate = null;
+
+        if (is_numeric($adStartDate)) {
+            $originalTimestamp = (int)$adStartDate;
+            $originalDateString = (string)$adStartDate;
+            
+            // Intentar parsear la fecha
+            try {
+                if ($originalTimestamp > 1000000000) { // Timestamp Unix válido
+                    $parsedDate = \Carbon\Carbon::createFromTimestamp($originalTimestamp);
+                } else {
+                    // Podría ser timestamp en milisegundos
+                    $parsedDate = \Carbon\Carbon::createFromTimestamp($originalTimestamp / 1000);
+                }
+            } catch (\Exception $e) {
+                $debugInfo['parse_error'] = $e->getMessage();
+            }
+        } elseif (is_string($adStartDate)) {
+            $originalDateString = $adStartDate;
+            try {
+                $parsedDate = \Carbon\Carbon::parse($adStartDate);
+                $originalTimestamp = $parsedDate->timestamp;
+            } catch (\Exception $e) {
+                $debugInfo['parse_error'] = $e->getMessage();
+            }
+        }
+
+        // Log detallado para debug
+        Log::debug("📅 Información de fechas Apify:", [
+            'original_timestamp' => $originalTimestamp,
+            'original_date_string' => $originalDateString,
+            'parsed_date' => $parsedDate ? $parsedDate->toISOString() : null,
+            'debug_info' => $debugInfo
+        ]);
+
+        return [
+            'original_timestamp' => $originalTimestamp,
+            'original_date_string' => $originalDateString,
+            'parsed_date' => $parsedDate,
+            'debug_info' => $debugInfo
         ];
     }
 
     /**
      * Extraer URL de imagen
      */
-    private function extractImageUrl(array $snapshot, array $apifyItem): ?string
+    private function extractImageUrl(array $apifyItem): ?string
     {
-        // Intentar campos directos
+        // Buscar en snapshot.images (estructura de Apify)
+        if (isset($apifyItem['snapshot']['images']) && is_array($apifyItem['snapshot']['images'])) {
+            $firstImage = $apifyItem['snapshot']['images'][0] ?? null;
+            if (is_array($firstImage)) {
+                // Priorizar resized_image_url (mejor calidad/rendimiento)
+                return $firstImage['resized_image_url'] ?? 
+                       $firstImage['original_image_url'] ?? 
+                       $firstImage['url'] ?? 
+                       $firstImage['src'] ?? 
+                       null;
+            }
+        }
+
+        // Buscar campos directos en snapshot
+        $snapshot = $apifyItem['snapshot'] ?? [];
         $imageUrl = $snapshot['image_url'] ??
                    $snapshot['original_image_url'] ??
                    $snapshot['resized_image_url'] ??
@@ -928,14 +1107,6 @@ class ApifyService
                     break;
                 }
             }
-        }
-
-        // Buscar en arrays de imágenes
-        if (!$imageUrl && isset($snapshot['images']) && is_array($snapshot['images'])) {
-            $firstImage = $snapshot['images'][0] ?? null;
-            $imageUrl = is_array($firstImage)
-                ? ($firstImage['url'] ?? $firstImage['src'] ?? null)
-                : $firstImage;
         }
 
         return $imageUrl;
@@ -965,28 +1136,104 @@ class ApifyService
     }
 
     /**
-     * Calcular días de ejecución
+     * Calcular período para Apify basado en fechas de circulación
      */
-    private function calculateDaysRunning($dateInput): int
+    private function calculatePeriod(array $params): string
+    {
+        // NO usar período específico - traer todos los anuncios
+        // Los filtros se aplicarán en el frontend
+        Log::debug("📅 Sin período específico (filtros en frontend)");
+        return '';
+    }
+    private function calculateDaysRunning($dateInput, array $params = []): int
     {
         if (!$dateInput) {
             return 0;
         }
 
         try {
-            // Si es un timestamp Unix (número), convertir primero
+            // Convertir la fecha de Apify a Carbon
             if (is_numeric($dateInput)) {
-                $adDate = Carbon::createFromTimestamp($dateInput);
+                $timestamp = (int)$dateInput;
+                
+                // Verificar si es un timestamp válido (no futuro)
+                $currentTimestamp = time();
+                
+                // Si es un timestamp futuro o muy antiguo, devolver 0
+                if ($timestamp > $currentTimestamp || $timestamp < strtotime('-5 years')) {
+                    return 0;
+                }
+                
+                $adDate = Carbon::createFromTimestamp($timestamp);
             } else {
                 $adDate = Carbon::parse($dateInput);
             }
 
             // Calcular diferencia en días desde la fecha del anuncio hasta hoy
-            return max(0, now()->diffInDays($adDate, false));
+            $daysDiff = now()->diffInDays($adDate);
+            
+            // Asegurar que no sea negativo
+            return max(0, $daysDiff);
+            
         } catch (\Exception $e) {
-            Log::debug("⚠️ Error parseando fecha: " . $dateInput . " - " . $e->getMessage());
+            // Si hay error, devolver 0
             return 0;
         }
+    }
+
+    /**
+     * Verificar si contiene WhatsApp usando campos específicos de Apify
+     */
+    private function checkForWhatsAppFromApifyFields(array $apifyItem): bool
+    {
+        // Verificar campos específicos de Apify que indican WhatsApp
+        $whatsappFields = [
+            'cta_type' => 'WHATSAPP_MESSAGE',
+            'cta_text' => ['send whatsapp message', 'whatsapp', 'enviar mensaje whatsapp'],
+            'caption' => ['whatsapp'],
+            'title' => ['api.whatsapp.com', 'wa.me'],
+            'link_url' => ['api.whatsapp.com', 'wa.me']
+        ];
+
+        // Verificar cta_type
+        if (isset($apifyItem['snapshot']['cta_type']) && 
+            $apifyItem['snapshot']['cta_type'] === 'WHATSAPP_MESSAGE') {
+            return true;
+        }
+
+        // Verificar cta_text
+        if (isset($apifyItem['snapshot']['cta_text'])) {
+            $ctaText = strtolower($apifyItem['snapshot']['cta_text']);
+            if (str_contains($ctaText, 'whatsapp') || str_contains($ctaText, 'send whatsapp')) {
+                return true;
+            }
+        }
+
+        // Verificar caption
+        if (isset($apifyItem['snapshot']['caption'])) {
+            $caption = strtolower($apifyItem['snapshot']['caption']);
+            if (str_contains($caption, 'whatsapp')) {
+                return true;
+            }
+        }
+
+        // Verificar title
+        if (isset($apifyItem['snapshot']['title'])) {
+            $title = strtolower($apifyItem['snapshot']['title']);
+            if (str_contains($title, 'api.whatsapp.com') || str_contains($title, 'wa.me')) {
+                return true;
+            }
+        }
+
+        // Verificar link_url
+        if (isset($apifyItem['snapshot']['link_url'])) {
+            $linkUrl = strtolower($apifyItem['snapshot']['link_url']);
+            if (str_contains($linkUrl, 'api.whatsapp.com') || str_contains($linkUrl, 'wa.me')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1000,12 +1247,12 @@ class ApifyService
 
         $lowerText = strtolower($text);
 
-        // Patrones de WhatsApp comunes
+        // Patrones específicos de WhatsApp (más restrictivos)
         $patterns = [
             'whatsapp', 'wa.me', 'api.whatsapp.com', 'chat.whatsapp.com',
             'whatssap', 'whassap', 'whats app', 'wsp', 'wsapp',
-            'escríbeme', 'escribeme', 'escribe al', 'contáctame',
-            'contactame', 'manda mensaje', 'envía mensaje', 'envia mensaje',
+            'grupo de whatsapp', 'grupo whatsapp', 'whatsapp group',
+            'contacto whatsapp', 'whatsapp contacto',
         ];
 
         foreach ($patterns as $pattern) {
@@ -1029,6 +1276,47 @@ class ApifyService
     }
 
     /**
+     * Extraer número de WhatsApp desde campos específicos de Apify
+     */
+    private function extractWhatsAppFromApifyFields(array $apifyItem): ?string
+    {
+        // Verificar link_url para números de WhatsApp
+        if (isset($apifyItem['snapshot']['link_url'])) {
+            $linkUrl = $apifyItem['snapshot']['link_url'];
+            
+            // Buscar números en enlaces wa.me
+            if (preg_match('/wa\.me\/(\+?\d+)/', $linkUrl, $matches)) {
+                return $matches[1];
+            }
+            
+            // Buscar números en api.whatsapp.com
+            if (preg_match('/api\.whatsapp\.com\/send\?phone=(\+?\d+)/', $linkUrl, $matches)) {
+                return $matches[1];
+            }
+        }
+
+        // Verificar title para números
+        if (isset($apifyItem['snapshot']['title'])) {
+            $title = $apifyItem['snapshot']['title'];
+            $number = $this->extractWhatsApp($title);
+            if ($number) {
+                return $number;
+            }
+        }
+
+        // Verificar caption para números
+        if (isset($apifyItem['snapshot']['caption'])) {
+            $caption = $apifyItem['snapshot']['caption'];
+            $number = $this->extractWhatsApp($caption);
+            if ($number) {
+                return $number;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Extraer número de WhatsApp
      */
     private function extractWhatsApp(string $text): ?string
@@ -1043,9 +1331,20 @@ class ApifyService
             return $matches[1];
         }
 
+        // Buscar números venezolanos (0412-5212269, 0414 4008404)
+        if (preg_match('/0\d{3}[\s-]?\d{7}/', $text, $matches)) {
+            $number = str_replace([' ', '-'], '', $matches[0]);
+            return '+58' . $number; // Convertir a formato internacional
+        }
+
         // Buscar números locales (912345678, 987654321)
         if (preg_match('/\b\d{9,12}\b/', $text, $matches)) {
             return $matches[0];
+        }
+
+        // Si solo menciona WhatsApp sin número específico, devolver "WhatsApp"
+        if (preg_match('/whatsapp/i', $text)) {
+            return 'WhatsApp';
         }
 
         return null;

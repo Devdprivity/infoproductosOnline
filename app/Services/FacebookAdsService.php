@@ -31,13 +31,13 @@ class FacebookAdsService
     {
         return AdSearch::create([
             'user_id' => $userId,
-            'keywords' => $params['selectedKeywords'], // Usar selectedKeywords como keywords principales
+            'keywords' => $params['selectedKeywords'],
             'countries' => $params['countries'],
             'selected_keywords' => $params['selectedKeywords'],
-            'days_back' => $params['daysBack'] ?? 30,
-            'min_ads' => $params['minAds'] ?? 10,
-            'min_days_running' => $params['minDaysRunning'] ?? 30,
-            'min_ads_for_long_running' => $params['minAdsForLongRunning'] ?? 5,
+            'days_back' => null,
+            'min_ads' => null,
+            'min_days_running' => null,
+            'min_ads_for_long_running' => null,
             'status' => 'processing',
         ]);
     }
@@ -120,6 +120,60 @@ class FacebookAdsService
     public function saveAdsData(array $adsData, int $adSearchId): void
     {
         foreach ($adsData as $adData) {
+            // Verificar si el anuncio ya existe por ad_id
+            if (!empty($adData['ad_id'])) {
+                $existingAd = FacebookAd::where('ad_id', $adData['ad_id'])->first();
+                if ($existingAd) {
+                    // Actualizar el anuncio existente con nuevos datos
+                    $existingAd->update([
+                        'ad_search_id' => $adSearchId,
+                        'page_name' => $adData['page_name'],
+                        'page_url' => $adData['page_url'],
+                        'ads_library_url' => $adData['ads_library_url'],
+                        'ad_text' => $adData['ad_text'],
+                        'ad_image_url' => $adData['ad_image_url'],
+                        'ad_video_url' => $adData['ad_video_url'],
+                        'ads_count' => $adData['ads_count'],
+                        'days_running' => $adData['days_running'],
+                        'country' => $adData['country'],
+                        'country_code' => $adData['country_code'],
+                        'platforms' => $adData['platforms'],
+                        'demographics' => $adData['demographics'],
+                        'has_whatsapp' => $adData['has_whatsapp'],
+                        'whatsapp_number' => $adData['whatsapp_number'],
+                        'matched_keywords' => $adData['matched_keywords'],
+                        'search_keyword' => $adData['search_keyword'],
+                        'is_winner' => $adData['is_winner'],
+                        'is_potential' => $adData['is_potential'],
+                        'page_id' => $adData['page_id'],
+                        'library_id' => $adData['library_id'],
+                        'ad_start_date' => $adData['ad_start_date'],
+                        'ad_end_date' => $adData['ad_end_date'],
+                        'last_seen' => $adData['last_seen'],
+                        'creation_date' => $adData['creation_date'],
+                        'ad_delivery_start_time' => $adData['ad_delivery_start_time'],
+                        'ad_delivery_stop_time' => $adData['ad_delivery_stop_time'],
+                        'total_running_time' => $adData['total_running_time'],
+                        'ad_spend' => $adData['ad_spend'],
+                        'impressions' => $adData['impressions'],
+                        'targeting_info' => $adData['targeting_info'],
+                        'ad_type' => $adData['ad_type'],
+                        'ad_format' => $adData['ad_format'],
+                        'ad_status' => $adData['ad_status'],
+                        'is_real_data' => $adData['is_real_data'],
+                        'is_apify_data' => $adData['is_apify_data'],
+                        'data_source' => $adData['data_source'],
+                        'raw_data' => $adData['raw_data'],
+                        'apify_original_timestamp' => $adData['apify_original_timestamp'] ?? null,
+                        'apify_original_date_string' => $adData['apify_original_date_string'] ?? null,
+                        'apify_parsed_date' => $adData['apify_parsed_date'] ?? null,
+                        'apify_date_debug_info' => $adData['apify_date_debug_info'] ?? null,
+                    ]);
+                    continue;
+                }
+            }
+            
+            // Crear nuevo anuncio si no existe
             FacebookAd::create([
                 'ad_search_id' => $adSearchId,
                 'page_name' => $adData['page_name'],
@@ -160,6 +214,10 @@ class FacebookAdsService
                 'is_apify_data' => $adData['is_apify_data'],
                 'data_source' => $adData['data_source'],
                 'raw_data' => $adData['raw_data'],
+                'apify_original_timestamp' => $adData['apify_original_timestamp'] ?? null,
+                'apify_original_date_string' => $adData['apify_original_date_string'] ?? null,
+                'apify_parsed_date' => $adData['apify_parsed_date'] ?? null,
+                'apify_date_debug_info' => $adData['apify_date_debug_info'] ?? null,
             ]);
         }
     }
@@ -172,13 +230,13 @@ class FacebookAdsService
         // Crear registro de búsqueda
         $adSearch = AdSearch::create([
             'user_id' => $userId,
-            'keywords' => $params['selectedKeywords'], // Usar selectedKeywords como keywords principales
+            'keywords' => $params['selectedKeywords'],
             'countries' => $params['countries'],
             'selected_keywords' => $params['selectedKeywords'],
-            'days_back' => $params['daysBack'] ?? 30,
-            'min_ads' => $params['minAds'] ?? 10,
-            'min_days_running' => $params['minDaysRunning'] ?? 30,
-            'min_ads_for_long_running' => $params['minAdsForLongRunning'] ?? 5,
+            'days_back' => null,
+            'min_ads' => null,
+            'min_days_running' => null,
+            'min_ads_for_long_running' => null,
             'status' => 'pending',
         ]);
 
@@ -353,23 +411,17 @@ class FacebookAdsService
      */
     private function analyzePageForWinners(array $page, array $params): array
     {
-        $minAds = $params['minAds'] ?? 10;
-        $minDaysRunning = $params['minDaysRunning'] ?? 30;
-        $minAdsForLongRunning = $params['minAdsForLongRunning'] ?? 5;
+        // Clasificación basada en días activos y WhatsApp (no en cantidad de anuncios)
+        $daysRunning = $page['days_running'] ?? 0;
+        $hasWhatsApp = $page['has_whatsapp'] ?? false;
 
-        // Regla principal: 10 o más anuncios
-        if ($page['ads_count'] >= $minAds) {
+        // GANADOR: 30+ días activo Y tiene WhatsApp
+        if ($daysRunning >= 30 && $hasWhatsApp) {
             return ['is_winner' => true, 'is_potential' => false];
         }
 
-        // Excepción: productos con más días pero menos anuncios
-        if ($page['days_running'] >= $minDaysRunning && $page['ads_count'] >= $minAdsForLongRunning) {
-            return ['is_winner' => true, 'is_potential' => false];
-        }
-
-        // Potencial
-        if ($page['ads_count'] >= floor($minAds * 0.7) ||
-            ($page['days_running'] >= floor($minDaysRunning * 0.7) && $page['ads_count'] >= 2)) {
+        // POTENCIAL: 7-29 días con WhatsApp O 30+ días sin WhatsApp
+        if (($daysRunning >= 7 && $daysRunning < 30 && $hasWhatsApp) || $daysRunning >= 30) {
             return ['is_winner' => false, 'is_potential' => true];
         }
 

@@ -54,6 +54,12 @@ class SuperAdminSeeder extends Seeder
             'view-facebook-ads',
             'create-facebook-ads',
             'export-facebook-ads',
+
+            // WhatsApp Automation
+            'view-whatsapp',
+            'create-whatsapp-instances',
+            'delete-whatsapp-instances',
+            'manage-whatsapp-flows',
         ];
 
         foreach ($permissions as $permission) {
@@ -99,6 +105,12 @@ class SuperAdminSeeder extends Seeder
                 'email_verified_at' => now(),
             ]
         );
+
+        // Actualizar la contraseña si el usuario ya existía (para asegurar que use Bcrypt)
+        if ($superAdmin->wasRecentlyCreated === false) {
+            $superAdmin->password = Hash::make('admin123');
+            $superAdmin->save();
+        }
 
         // Asignar rol de super admin
         $superAdmin->assignRole('super-admin');

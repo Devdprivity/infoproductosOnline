@@ -57,4 +57,8 @@ return [
         'template_id' => env('CREATOMATE_TEMPLATE_ID', '5bafcf82-d01b-45b9-be2d-1f86cf79befb'),
     ],
 
+    'venom' => [
+        'url' => env('VENOM_SERVICE_URL', 'http://localhost:3001'),
+    ],
+
 ];

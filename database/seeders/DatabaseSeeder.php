@@ -16,7 +16,7 @@ class DatabaseSeeder extends Seeder
     {
         // User::factory(10)->create();
 
-        User::firstOrCreate(
+        $user = User::firstOrCreate(
             ['email' => 'test@example.com'],
             [
                 'name' => 'Test User',
@@ -24,5 +24,11 @@ class DatabaseSeeder extends Seeder
                 'email_verified_at' => now(),
             ]
         );
+
+        // Actualizar la contraseña si el usuario ya existía (para asegurar que use Bcrypt)
+        if ($user->wasRecentlyCreated === false) {
+            $user->password = Hash::make('password');
+            $user->save();
+        }
     }
 }

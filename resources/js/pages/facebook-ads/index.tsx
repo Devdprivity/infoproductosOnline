@@ -2,7 +2,6 @@ import { Head, Link, router } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -42,18 +41,10 @@ export default function FacebookAdsIndex({ searches }: Props) {
         selectedKeywords: string[];
         countries: string[];
         dataSource: string;
-        daysBack: string | number;
-        minAds: string | number;
-        minDaysRunning: number;
-        minAdsForLongRunning: number;
     }>({
         selectedKeywords: [],
         countries: [],
         dataSource: 'apify',
-        daysBack: '',
-        minAds: '',
-        minDaysRunning: 30,
-        minAdsForLongRunning: 5,
     });
 
     useEffect(() => {
@@ -93,6 +84,7 @@ export default function FacebookAdsIndex({ searches }: Props) {
         { code: 'CO', name: 'Colombia' },
         { code: 'EC', name: 'Ecuador' },
         { code: 'BO', name: 'Bolivia' },
+        { code: 'VE', name: 'Venezuela' },
     ];
 
     const predefinedKeywords = [
@@ -118,14 +110,11 @@ export default function FacebookAdsIndex({ searches }: Props) {
         e.preventDefault();
         setIsSearching(true);
 
+        // Búsqueda SIMPLE: solo palabras clave y países
         router.post(facebookAds.search.url(), {
             selectedKeywords: formData.selectedKeywords,
             countries: formData.countries,
             dataSource: formData.dataSource,
-            daysBack: parseInt(formData.daysBack as string) || 0,
-            minAds: parseInt(formData.minAds as string) || 0,
-            minDaysRunning: formData.minDaysRunning,
-            minAdsForLongRunning: formData.minAdsForLongRunning,
         }, {
             onSuccess: () => {
                 // La respuesta es JSON, así que necesitamos manejarla diferente
@@ -276,33 +265,6 @@ export default function FacebookAdsIndex({ searches }: Props) {
                                                     })}
                                                 </div>
                                             )}
-                                        </div>
-                                    </div>
-
-
-                                    {/* Advanced Settings */}
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div className="space-y-2">
-                                            <Label>Días Atrás</Label>
-                                            <Input
-                                                type="number"
-                                                value={formData.daysBack}
-                                                onChange={(e) => setFormData({ ...formData, daysBack: e.target.value })}
-                                                placeholder="Ej: 30"
-                                                min="1"
-                                                required
-                                            />
-                                        </div>
-                                        <div className="space-y-2">
-                                            <Label>Mínimo de Anuncios</Label>
-                                            <Input
-                                                type="number"
-                                                value={formData.minAds}
-                                                onChange={(e) => setFormData({ ...formData, minAds: e.target.value })}
-                                                placeholder="Ej: 10"
-                                                min="1"
-                                                required
-                                            />
                                         </div>
                                     </div>
 
